@@ -22,6 +22,23 @@ SYSTEMD_SERVICE_DIR = "/etc/systemd/system"
 KEYS_DIR = f"{CONCOURSE_DATA_DIR}/keys"
 WORKER_KEYS_DIR = f"{CONCOURSE_WORKER_DATA_DIR}/keys"
 
+JUJU_PROXY_ENV_MAP = (
+    ("JUJU_CHARM_HTTP_PROXY", "http_proxy"),
+    ("JUJU_CHARM_HTTPS_PROXY", "https_proxy"),
+    ("JUJU_CHARM_NO_PROXY", "no_proxy"),
+)
+PROXY_MANAGED_ENV_KEYS = frozenset(env_name for _, env_name in JUJU_PROXY_ENV_MAP)
+
+
+def get_juju_proxy_env() -> dict[str, str]:
+    """Read non-empty Juju model proxy env vars (JUJU_CHARM_*_PROXY) as lowercase keys."""
+    proxy_env: dict[str, str] = {}
+    for juju_var, env_name in JUJU_PROXY_ENV_MAP:
+        value = (os.environ.get(juju_var, "") or "").strip()
+        if value:
+            proxy_env[env_name] = value
+    return proxy_env
+
 
 def ensure_directories(skip_shared_storage: bool = False):
     """Ensure required directories exist.

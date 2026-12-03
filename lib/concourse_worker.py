@@ -14,9 +14,11 @@ from concourse_common import (
     CONCOURSE_WORKER_CONFIG_FILE,
     CONCOURSE_DATA_DIR,
     SYSTEMD_SERVICE_DIR,
+    PROXY_MANAGED_ENV_KEYS,
     detect_nvidia_gpus,
     detect_amd_gpus,
     get_filesystem_id,
+    get_juju_proxy_env,
 )
 
 logger = logging.getLogger(__name__)
@@ -934,27 +936,16 @@ disabled_plugins = ["io.containerd.grpc.v1.cri", "io.containerd.snapshotter.v1.a
             config["CONCOURSE_TAG"] = ",".join(dedup_tags)
             logger.info(f"Adding CONCOURSE_TAG: {dedup_tags}")
 
-        # Proxy settings (lowercase env vars for worker process)
-        http_proxy = self.config.get("http-proxy", "")
-        if http_proxy:
-            config["http_proxy"] = http_proxy
-            logger.info(f"Setting http_proxy={http_proxy}")
-
-        https_proxy = self.config.get("https-proxy", "")
-        if https_proxy:
-            config["https_proxy"] = https_proxy
-            logger.info(f"Setting https_proxy={https_proxy}")
-
-        no_proxy = self.config.get("no-proxy", "")
-        if no_proxy:
-            config["no_proxy"] = no_proxy
-            logger.info(f"Setting no_proxy={no_proxy}")
+        # Proxy settings from Juju model-config (JUJU_CHARM_*_PROXY -> lowercase env vars)
+        for env_name, value in get_juju_proxy_env().items():
+            config[env_name] = value
+            logger.info(f"Setting {env_name}={value}")
 
         # Ensure dataset mount is available via symlink in worker directory
         self._setup_dataset_mount()
 
         # Write config file
-        self._write_config(config)
+        self._write_config(config, managed_keys=PROXY_MANAGED_ENV_KEYS)
         logger.info("Worker configuration updated")
 
     def _setup_dataset_mount(self):
@@ -992,15 +983,22 @@ disabled_plugins = ["io.containerd.grpc.v1.cri", "io.containerd.snapshotter.v1.a
                     config[key] = value
         return config
 
-    def _write_config(self, config: dict):
+    def _write_config(
+        self, config: dict, managed_keys: set[str] | frozenset[str] | None = None
+    ):
         """Merge charm-managed config with existing file, preserving operator-added keys.
 
-        Reads the current worker-config.env, updates only the keys provided by the charm,
-        and writes the result back sorted alphabetically.
+        Reads the current worker-config.env, updates keys provided by the charm,
+        optionally removes stale charm-managed keys that are absent from the new
+        config, and writes the result back sorted alphabetically.
         """
         try:
             config_file_path = self._get_worker_config_path()
             existing = self._read_config(config_file_path)
+            if managed_keys:
+                for key in managed_keys:
+                    if key not in config:
+                        existing.pop(key, None)
             existing.update(config)
             config_lines = [f"{k}={v}" for k, v in sorted(existing.items())]
             Path(config_file_path).write_text("\n".join(config_lines) + "\n")

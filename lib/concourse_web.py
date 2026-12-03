@@ -17,7 +17,9 @@ from concourse_common import (
     CONCOURSE_DATA_DIR,
     SYSTEMD_SERVICE_DIR,
     KEYS_DIR,
+    PROXY_MANAGED_ENV_KEYS,
     get_filesystem_id,
+    get_juju_proxy_env,
 )
 
 logger = logging.getLogger(__name__)
@@ -408,21 +410,10 @@ WantedBy=multi-user.target
         if self.config.get("extra-local-users"):
             config["CONCOURSE_ADD_LOCAL_USER"] += "," + self.config["extra-local-users"]
 
-        # Proxy settings (lowercase env vars for web/ATC process)
-        http_proxy = self.config.get("http-proxy", "")
-        if http_proxy:
-            config["http_proxy"] = http_proxy
-            logger.info(f"Setting http_proxy={http_proxy}")
-
-        https_proxy = self.config.get("https-proxy", "")
-        if https_proxy:
-            config["https_proxy"] = https_proxy
-            logger.info(f"Setting https_proxy={https_proxy}")
-
-        no_proxy = self.config.get("no-proxy", "")
-        if no_proxy:
-            config["no_proxy"] = no_proxy
-            logger.info(f"Setting no_proxy={no_proxy}")
+        # Proxy settings from Juju model-config (JUJU_CHARM_*_PROXY -> lowercase env vars)
+        for env_name, value in get_juju_proxy_env().items():
+            config[env_name] = value
+            logger.info(f"Setting {env_name}={value}")
 
         # All CONCOURSE_VAULT_* keys this charm can ever write — used as managed_keys
         # so stale vault config is removed when the vault-kv relation is gone and
@@ -468,7 +459,8 @@ WantedBy=multi-user.target
             managed_keys=oauth_managed_env_keys
             | oidc_managed_env_keys
             | vault_managed_env_keys
-            | cache_managed_env_keys,
+            | cache_managed_env_keys
+            | PROXY_MANAGED_ENV_KEYS,
         )
         logger.info("Web server configuration updated")
 

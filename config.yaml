@@ -571,32 +571,3 @@ options:
       Example: "oem:{BCRYPT_HASH},ci-bot:{BCRYPT_HASH}"
     default: ""
     type: string
-
-  # --- Proxy settings ---
-
-  http-proxy:
-    description: |
-      HTTP proxy for Concourse web and worker processes.
-      Written as http_proxy in both config.env and worker-config.env.
-      Does not fall back to Juju model proxy settings.
-      Example: "http://proxy.example.com:3128"
-    default: ""
-    type: string
-
-  https-proxy:
-    description: |
-      HTTPS proxy for Concourse web and worker processes.
-      Written as https_proxy in both config.env and worker-config.env.
-      Does not fall back to Juju model proxy settings.
-      Example: "http://proxy.example.com:3128"
-    default: ""
-    type: string
-
-  no-proxy:
-    description: |
-      Comma-separated list of hosts to bypass proxy for Concourse web and worker processes.
-      Written as no_proxy in both config.env and worker-config.env.
-      Does not fall back to Juju model proxy settings.
-      Example: "localhost,127.0.0.1,10.0.0.0/8"
-    default: ""
-    type: string

@@ -175,12 +175,12 @@ class TestWorkerWriteConfigMerge:
 
 
 # ---------------------------------------------------------------------------
-# Worker proxy config: http-proxy / https-proxy / no-proxy
+# Worker & Web proxy config: JUJU_CHARM_*_PROXY -> lowercase env vars
 # ---------------------------------------------------------------------------
 
 
 class TestWorkerProxyConfig:
-    """Tests for worker proxy config options → lowercase env vars in worker-config.env."""
+    """Tests for Juju model proxy env vars → lowercase env vars in worker-config.env."""
 
     def _make_worker_helper(self, config=None):
         from concourse_worker import ConcourseWorkerHelper
@@ -201,27 +201,35 @@ class TestWorkerProxyConfig:
             "tag": "",
             "compute-runtime": "none",
             "shared-storage": "none",
-            "http-proxy": "",
-            "https-proxy": "",
-            "no-proxy": "",
         }
         base.update(overrides)
         return base
 
+    def test_proxy_options_retired_from_config_yaml(self):
+        """http-proxy, https-proxy, and no-proxy are retired from config.yaml."""
+        import yaml
+
+        cfg = yaml.safe_load((Path(__file__).parent.parent / "config.yaml").read_text())
+        options = cfg.get("options", {})
+        for retired in ("http-proxy", "https-proxy", "no-proxy"):
+            assert retired not in options, f"{retired} should be retired from config.yaml"
+
     @patch("concourse_worker.subprocess.run")
     def test_http_proxy_written_as_lowercase(self, mock_run, tmp_path):
-        """http-proxy writes http_proxy (lowercase) to worker-config.env."""
+        """JUJU_CHARM_HTTP_PROXY writes http_proxy (lowercase) to worker-config.env."""
         config_file = tmp_path / "worker-config.env"
-        helper = self._make_worker_helper(
-            self._base_config(**{"http-proxy": "http://proxy.example.com:3128"})
-        )
+        helper = self._make_worker_helper(self._base_config())
+        helper.worker_directory = MagicMock(work_dir=tmp_path / "worker-dir")
 
-        with patch.object(helper, "_get_worker_config_path", return_value=str(config_file)), \
-             patch.object(helper, "_setup_dataset_mount"), \
-             patch("concourse_worker.Path") as mock_path:
-            # Allow the worker dir creation to pass through
-            mock_path.side_effect = lambda *a, **kw: Path(*a, **kw)
-            helper._write_config({"http_proxy": "http://proxy.example.com:3128"})
+        proxy_env = {
+            "JUJU_CHARM_HTTP_PROXY": "http://proxy.example.com:3128",
+            "JUJU_CHARM_HTTPS_PROXY": "",
+            "JUJU_CHARM_NO_PROXY": "",
+        }
+        with patch.dict("concourse_common.os.environ", proxy_env, clear=False), \
+             patch.object(helper, "_get_worker_config_path", return_value=str(config_file)), \
+             patch.object(helper, "_setup_dataset_mount"):
+            helper.update_config()
 
         result = helper._read_config(str(config_file))
         assert result["http_proxy"] == "http://proxy.example.com:3128"
@@ -229,14 +237,20 @@ class TestWorkerProxyConfig:
 
     @patch("concourse_worker.subprocess.run")
     def test_https_proxy_written_as_lowercase(self, mock_run, tmp_path):
-        """https-proxy writes https_proxy (lowercase) to worker-config.env."""
+        """JUJU_CHARM_HTTPS_PROXY writes https_proxy (lowercase) to worker-config.env."""
         config_file = tmp_path / "worker-config.env"
-        helper = self._make_worker_helper(
-            self._base_config(**{"https-proxy": "http://proxy.example.com:3128"})
-        )
+        helper = self._make_worker_helper(self._base_config())
+        helper.worker_directory = MagicMock(work_dir=tmp_path / "worker-dir")
 
-        with patch.object(helper, "_get_worker_config_path", return_value=str(config_file)):
-            helper._write_config({"https_proxy": "http://proxy.example.com:3128"})
+        proxy_env = {
+            "JUJU_CHARM_HTTP_PROXY": "",
+            "JUJU_CHARM_HTTPS_PROXY": "http://proxy.example.com:3128",
+            "JUJU_CHARM_NO_PROXY": "",
+        }
+        with patch.dict("concourse_common.os.environ", proxy_env, clear=False), \
+             patch.object(helper, "_get_worker_config_path", return_value=str(config_file)), \
+             patch.object(helper, "_setup_dataset_mount"):
+            helper.update_config()
 
         result = helper._read_config(str(config_file))
         assert result["https_proxy"] == "http://proxy.example.com:3128"
@@ -244,56 +258,51 @@ class TestWorkerProxyConfig:
 
     @patch("concourse_worker.subprocess.run")
     def test_no_proxy_written_as_lowercase(self, mock_run, tmp_path):
-        """no-proxy writes no_proxy (lowercase) to worker-config.env."""
+        """JUJU_CHARM_NO_PROXY writes no_proxy (lowercase) to worker-config.env."""
         config_file = tmp_path / "worker-config.env"
-        helper = self._make_worker_helper(
-            self._base_config(**{"no-proxy": "localhost,127.0.0.1"})
-        )
+        helper = self._make_worker_helper(self._base_config())
+        helper.worker_directory = MagicMock(work_dir=tmp_path / "worker-dir")
 
-        with patch.object(helper, "_get_worker_config_path", return_value=str(config_file)):
-            helper._write_config({"no_proxy": "localhost,127.0.0.1"})
+        proxy_env = {
+            "JUJU_CHARM_HTTP_PROXY": "",
+            "JUJU_CHARM_HTTPS_PROXY": "",
+            "JUJU_CHARM_NO_PROXY": "localhost,127.0.0.1",
+        }
+        with patch.dict("concourse_common.os.environ", proxy_env, clear=False), \
+             patch.object(helper, "_get_worker_config_path", return_value=str(config_file)), \
+             patch.object(helper, "_setup_dataset_mount"):
+            helper.update_config()
 
         result = helper._read_config(str(config_file))
         assert result["no_proxy"] == "localhost,127.0.0.1"
         assert "NO_PROXY" not in result, "Must not write uppercase NO_PROXY"
 
     @patch("concourse_worker.subprocess.run")
-    def test_empty_proxy_not_written(self, mock_run, tmp_path):
-        """Empty proxy configs do not write any proxy keys to worker-config.env."""
+    def test_empty_proxy_not_written_and_clears_stale(self, mock_run, tmp_path):
+        """Empty JUJU_CHARM_*_PROXY clears stale proxy keys from worker-config.env."""
         config_file = tmp_path / "worker-config.env"
-        config_file.write_text("CONCOURSE_LOG_LEVEL=info\n")
+        config_file.write_text(
+            "CONCOURSE_LOG_LEVEL=info\n"
+            "http_proxy=http://old-proxy.example.com:3128\n"
+            "https_proxy=http://old-proxy.example.com:3128\n"
+            "no_proxy=localhost\n"
+        )
         helper = self._make_worker_helper(self._base_config())
+        helper.worker_directory = MagicMock(work_dir=tmp_path / "worker-dir")
 
-        with patch.object(helper, "_get_worker_config_path", return_value=str(config_file)):
-            helper._write_config({"CONCOURSE_LOG_LEVEL": "info"})
+        empty_env = {
+            "JUJU_CHARM_HTTP_PROXY": "",
+            "JUJU_CHARM_HTTPS_PROXY": "   ",
+            "JUJU_CHARM_NO_PROXY": "",
+        }
+        with patch.dict("concourse_common.os.environ", empty_env, clear=False), \
+             patch.object(helper, "_get_worker_config_path", return_value=str(config_file)), \
+             patch.object(helper, "_setup_dataset_mount"):
+            helper.update_config()
 
         result = helper._read_config(str(config_file))
         for key in ("http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"):
             assert key not in result, f"Unexpected proxy key in config: {key}"
-
-    @patch("concourse_worker.subprocess.run")
-    def test_all_three_proxies_written(self, mock_run, tmp_path):
-        """All three proxy values written together."""
-        config_file = tmp_path / "worker-config.env"
-        helper = self._make_worker_helper(self._base_config(
-            **{
-                "http-proxy": "http://proxy:3128",
-                "https-proxy": "http://proxy:3128",
-                "no-proxy": "localhost,10.0.0.0/8",
-            }
-        ))
-
-        with patch.object(helper, "_get_worker_config_path", return_value=str(config_file)):
-            helper._write_config({
-                "http_proxy": "http://proxy:3128",
-                "https_proxy": "http://proxy:3128",
-                "no_proxy": "localhost,10.0.0.0/8",
-            })
-
-        result = helper._read_config(str(config_file))
-        assert result["http_proxy"] == "http://proxy:3128"
-        assert result["https_proxy"] == "http://proxy:3128"
-        assert result["no_proxy"] == "localhost,10.0.0.0/8"
 
     @patch("concourse_worker.subprocess.run")
     def test_proxy_keys_are_lowercase_in_sorted_output(self, mock_run, tmp_path):
@@ -303,7 +312,7 @@ class TestWorkerProxyConfig:
 
         with patch.object(helper, "_get_worker_config_path", return_value=str(config_file)):
             helper._write_config({
-                "http_proxy": "http://proxy:3128",
+                "http_proxy": "http://proxy.example.com:3128",
                 "CONCOURSE_LOG_LEVEL": "info",
                 "no_proxy": "localhost",
             })
@@ -315,27 +324,25 @@ class TestWorkerProxyConfig:
         assert keys == sorted(keys)
 
     @patch("concourse_worker.subprocess.run")
-    def test_update_config_reads_global_proxy_keys(self, mock_run, tmp_path):
-        """update_config reads http-proxy/https-proxy/no-proxy and writes lowercase env keys."""
+    def test_update_config_reads_juju_proxy_env(self, mock_run, tmp_path):
+        """update_config reads JUJU_CHARM_*_PROXY and writes lowercase env keys."""
         config_file = tmp_path / "worker-config.env"
-        helper = self._make_worker_helper(
-            self._base_config(
-                **{
-                    "http-proxy": "http://proxy:3128",
-                    "https-proxy": "http://proxy:3128",
-                    "no-proxy": "localhost,10.0.0.0/8",
-                }
-            )
-        )
+        helper = self._make_worker_helper(self._base_config())
         helper.worker_directory = MagicMock(work_dir=tmp_path / "worker-dir")
 
-        with patch.object(helper, "_get_worker_config_path", return_value=str(config_file)), \
+        proxy_env = {
+            "JUJU_CHARM_HTTP_PROXY": "http://proxy.example.com:3128",
+            "JUJU_CHARM_HTTPS_PROXY": "http://proxy.example.com:3128",
+            "JUJU_CHARM_NO_PROXY": "localhost,10.0.0.0/8",
+        }
+        with patch.dict("concourse_common.os.environ", proxy_env, clear=False), \
+             patch.object(helper, "_get_worker_config_path", return_value=str(config_file)), \
              patch.object(helper, "_setup_dataset_mount"):
             helper.update_config()
 
         result = helper._read_config(str(config_file))
-        assert result["http_proxy"] == "http://proxy:3128"
-        assert result["https_proxy"] == "http://proxy:3128"
+        assert result["http_proxy"] == "http://proxy.example.com:3128"
+        assert result["https_proxy"] == "http://proxy.example.com:3128"
         assert result["no_proxy"] == "localhost,10.0.0.0/8"
 
 
@@ -360,7 +367,7 @@ class TestUpdateConfigMapping:
     @patch("concourse_web.subprocess.run")
     @patch("concourse_web.os.chmod")
     def test_proxy_mapping(self, mock_chmod, mock_run, tmp_path):
-        """http-proxy/https-proxy/no-proxy map to lowercase env vars in web config."""
+        """JUJU_CHARM_*_PROXY map to lowercase env vars in web config and clear when unset."""
         config_file = tmp_path / "config.env"
         helper = self._make_web_helper(
             {
@@ -394,18 +401,34 @@ class TestUpdateConfigMapping:
                 "gc-failed-grace-period": "",
                 "extra-local-users": "",
                 "main-team-local-user": "",
-                "http-proxy": "http://proxy:3128",
-                "https-proxy": "http://proxy:3128",
-                "no-proxy": "localhost,10.0.0.0/8",
             }
         )
-        with patch("concourse_web.CONCOURSE_CONFIG_FILE", str(config_file)):
+        proxy_env = {
+            "JUJU_CHARM_HTTP_PROXY": "http://proxy.example.com:3128",
+            "JUJU_CHARM_HTTPS_PROXY": "http://proxy.example.com:3128",
+            "JUJU_CHARM_NO_PROXY": "localhost,10.0.0.0/8",
+        }
+        with patch.dict("concourse_common.os.environ", proxy_env, clear=False), \
+             patch("concourse_web.CONCOURSE_CONFIG_FILE", str(config_file)):
             helper.update_config(admin_password="pass123")
 
         result = helper._read_config(str(config_file))
-        assert result["http_proxy"] == "http://proxy:3128"
-        assert result["https_proxy"] == "http://proxy:3128"
+        assert result["http_proxy"] == "http://proxy.example.com:3128"
+        assert result["https_proxy"] == "http://proxy.example.com:3128"
         assert result["no_proxy"] == "localhost,10.0.0.0/8"
+
+        empty_env = {
+            "JUJU_CHARM_HTTP_PROXY": "",
+            "JUJU_CHARM_HTTPS_PROXY": "",
+            "JUJU_CHARM_NO_PROXY": "",
+        }
+        with patch.dict("concourse_common.os.environ", empty_env, clear=False), \
+             patch("concourse_web.CONCOURSE_CONFIG_FILE", str(config_file)):
+            helper.update_config(admin_password="pass123")
+
+        cleared = helper._read_config(str(config_file))
+        for key in ("http_proxy", "https_proxy", "no_proxy"):
+            assert key not in cleared
 
     @patch("concourse_web.subprocess.run")
     @patch("concourse_web.os.chmod")
