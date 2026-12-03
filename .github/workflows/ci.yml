@@ -37,6 +37,7 @@ jobs:
     name: Build charm
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    needs: unit-test
     steps:
       - name: Checkout
         uses: actions/checkout@v6

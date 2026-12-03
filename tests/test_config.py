@@ -207,12 +207,13 @@ class TestWorkerProxyConfig:
 
     def test_proxy_options_retired_from_config_yaml(self):
         """http-proxy, https-proxy, and no-proxy are retired from config.yaml."""
-        import yaml
+        import re
 
-        cfg = yaml.safe_load((Path(__file__).parent.parent / "config.yaml").read_text())
-        options = cfg.get("options", {})
+        config_text = (Path(__file__).parent.parent / "config.yaml").read_text()
+        option_keys = set(re.findall(r"^  ([a-z0-9-]+):(?:\s|$)", config_text, re.MULTILINE))
+        assert "mode" in option_keys, "Sanity check: expected known option keys in config.yaml"
         for retired in ("http-proxy", "https-proxy", "no-proxy"):
-            assert retired not in options, f"{retired} should be retired from config.yaml"
+            assert retired not in option_keys, f"{retired} should be retired from config.yaml"
 
     @patch("concourse_worker.subprocess.run")
     def test_http_proxy_written_as_lowercase(self, mock_run, tmp_path):
